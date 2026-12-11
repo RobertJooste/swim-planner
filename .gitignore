@@ -1,0 +1,14 @@
+# environments and caches
+venv*/
+__pycache__/
+.pytest_cache/
+.DS_Store
+
+# personal data and local backups
+*.db
+backup/
+
+# legacy copies, not part of the app
+my_swim_planner/
+main_1.0.0_beta.py
+init_db.py

@@ -1,0 +1,165 @@
+# Core Components of the Swim Training Planner Application
+
+## 1. Class Structure and Object-Oriented Programming
+```python
+class SwimTrainingPlanner:
+    VERSION = "1.0.0-beta"  # Class variable shared by all instances
+
+    def __init__(self, root):
+        self.root = root  # Store the main window
+        self.root.title(f"Swim Training Planner v{self.VERSION}")
+```
+- Class definition using Object-Oriented Programming (OOP)
+- `__init__` is the constructor method that runs when creating a new instance
+- `self` refers to the instance of the class being created
+- Class variables (like `VERSION`) are shared across all instances
+- Instance variables (like `self.root`) are specific to each instance
+
+## 2. Database Management with SQLite
+```python
+def init_database(self):
+    db_path = Path.home() / '.swim_planner' / 'exercises.db'
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with sqlite3.connect(self.db_path) as conn:
+        cursor = conn.cursor()
+        # Create tables, etc.
+```
+Key concepts:
+- Using `Path` from `pathlib` for cross-platform path handling
+- Context managers (`with` statement) for safe resource handling
+- SQLite for local database storage
+- Database migrations and schema updates
+
+## 3. GUI Components with Tkinter
+```python
+def add_section(self):
+    section = tk.LabelFrame(
+        self.scrollable_frame,
+        text=f"Section {self.section_count}",
+        bg=self.colors['bg_primary']
+    )
+    section.pack(fill=tk.X, padx=5, pady=5)
+```
+Important concepts:
+- Widget hierarchy (parent-child relationships)
+- Geometry management with `pack`
+- Frame containers for organizing widgets
+- Custom styling with colors and fonts
+
+## 4. Event Handling and Callbacks
+```python
+def add_exercise(self, section_frame, entries, exercises_frame):
+    values = [entry.get().strip() for entry in entries]
+    if not all(values):
+        messagebox.showwarning("Input Error", "Please fill in all fields")
+        return
+```
+Key points:
+- Event-driven programming
+- Input validation
+- User feedback with message boxes
+- List comprehension in Python
+
+## 5. Data Management and Updates
+```python
+def update_totals(self):
+    total_distance = 0
+    for section_data in self.sections:
+        section_total = 0
+        for exercise in section_data['exercises']:
+            try:
+                amount = int(exercise['amount'].split('x')[0].strip())
+                distance = int(exercise['distance'].replace('m', '').strip())
+                section_total += amount * distance
+            except (ValueError, IndexError) as e:
+                print(f"Error calculating distance: {e}")
+                continue
+```
+Important concepts:
+- Error handling with try/except
+- String manipulation
+- Nested loops and data structures
+- Running totals calculation
+
+## 6. File Operations and Export
+```python
+def export_plan(self):
+    data = []
+    # ... collect data ...
+    export_df = pd.DataFrame(data)
+
+    file_path = asksaveasfilename(
+        defaultextension=".xlsx",
+        filetypes=[("Excel files", "*.xlsx"), ("CSV files", "*.csv")]
+    )
+```
+Key concepts:
+- Working with Pandas DataFrames
+- File dialogs and user interaction
+- Multiple export format support
+- Data structuring for export
+
+## 7. Dynamic UI Updates
+```python
+def refresh_exercises_display(self, section_data):
+    for exercise in section_data['exercises']:
+        exercise['frame'].grid_forget()
+
+    for i, exercise in enumerate(section_data['exercises']):
+        exercise['frame'].grid(row=i, column=0, columnspan=5, sticky='ew')
+```
+Important concepts:
+- Dynamic UI updates
+- Grid geometry management
+- Widget state management
+- Enumeration in Python
+
+## 8. Data Structures Used
+```python
+section_data = {
+    'frame': section,
+    'entries': entries,
+    'exercises_frame': exercises_frame,
+    'total_label': section_total_label,
+    'exercises': []
+}
+```
+Key concepts:
+- Dictionary data structures
+- Organizing related data
+- Reference management
+- Component relationships
+
+## 9. Tkinter Geometry Management
+```python
+# Example of consistent pack geometry management
+def refresh_exercises_display(self, section_data):
+    for exercise in section_data['exercises']:
+        exercise['frame'].pack_forget()
+    for exercise in section_data['exercises']:
+        exercise['frame'].pack(fill=tk.X, pady=2, padx=2)
+```
+Important concepts:
+- Tkinter has three geometry managers: pack, grid, and place
+- Cannot mix different geometry managers in the same container
+- Pack is best for simple vertical/horizontal layouts
+- Grid is best for table-like layouts
+- Place is best for absolute positioning
+- Must use pack_forget() or grid_forget() before rearranging widgets
+
+## 10. Common Tkinter Pitfalls and Solutions
+1. Mixing Geometry Managers
+   - Problem: Cannot use pack and grid in same container
+   - Solution: Stick to one geometry manager per container
+   - Example: Using pack consistently for exercise list
+
+2. Widget Updates
+   - Always update the canvas scrollregion after changes
+   - Use update_idletasks() to ensure proper rendering
+   - Handle widget destruction properly with *_forget()
+
+3. Event Handling
+   - Use lambda for button commands with parameters
+   - Bind events to handle user interactions
+   - Update UI elements after data changes
