@@ -230,3 +230,59 @@ def test_comments_newest_first_and_blank_ignored(db):
     db.add_comment(tid, 'second')
     comments = [c for c, _ in db.get_training_details(tid)['comments']]
     assert comments == ['second', 'first']
+
+
+# ---------------------------------------------------------------- templates and settings
+
+def test_template_flag_filter_and_toggle(db):
+    plain = add_plan(db, 'Plain')
+    tpl = add_plan(db, 'Tpl', is_template=True)
+    assert db.get_training_details(tpl)['is_template'] is True
+    assert [t['name'] for t in db.list_trainings(templates=True)] == ['Tpl']
+    assert [t['name'] for t in db.list_trainings(templates=False)] == ['Plain']
+    assert len(db.list_trainings()) == 2
+    assert {t['name']: t['is_template'] for t in db.list_trainings()} == {'Plain': False, 'Tpl': True}
+    db.set_template(plain, True)
+    db.set_template(tpl, False)
+    assert [t['name'] for t in db.list_trainings(templates=True)] == ['Plain']
+
+
+def test_old_database_without_is_template_column_is_migrated(tmp_path):
+    path = tmp_path / 'old.db'
+    conn = sqlite3.connect(path)
+    conn.executescript('''
+        CREATE TABLE saved_trainings (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT,
+            created_at TIMESTAMP, last_modified TIMESTAMP, total_distance INTEGER, training_data TEXT NOT NULL,
+            favorite BOOLEAN DEFAULT 0, rating INTEGER, usage_count INTEGER DEFAULT 0, category_id INTEGER);
+        INSERT INTO saved_trainings (name, total_distance, training_data) VALUES ('Existing', 500, '[]');
+    ''')
+    conn.close()
+    db = Database(path)
+    (plan,) = db.list_trainings(templates=False)               # NULL/0 counts as a plain plan
+    assert plan['name'] == 'Existing' and plan['is_template'] is False
+    assert db.list_trainings(templates=True) == []
+
+
+def test_starter_templates_added_once_with_correct_totals(db):
+    added = db.add_starter_templates()
+    assert added == len(database.STARTER_TEMPLATES) > 0
+    assert db.add_starter_templates() == 0                      # idempotent
+    templates = db.list_trainings(templates=True)
+    assert len(templates) == added
+    for t in templates:
+        name, sections = db.get_training(t['id'])
+        assert t['total_distance'] == sum(s['total'] for s in sections) > 0
+        assert all(ex['amount'] and ex['distance'] for s in sections for ex in s['exercises'])
+
+
+def test_starter_template_does_not_clash_with_same_named_plain_plan(db):
+    add_plan(db, 'Starter - Endurance')                          # a plain plan with the same name
+    assert db.add_starter_templates() == len(database.STARTER_TEMPLATES)
+
+
+def test_settings_roundtrip_default_and_overwrite(db):
+    assert db.get_setting('coach') == ''
+    assert db.get_setting('coach', 'nobody') == 'nobody'
+    db.set_setting('coach', 'Robert')
+    db.set_setting('coach', 'Robert J')
+    assert db.get_setting('coach') == 'Robert J'

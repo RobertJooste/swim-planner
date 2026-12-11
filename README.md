@@ -23,7 +23,8 @@ A Python desktop application for swim coaches and trainers to build, save, and e
 - Category management: create and delete exercise categories
 
 ### Export
-- Export training plans to Excel (`.xlsx`) or tab-delimited (`.csv`)
+- Export training plans to HTML (print-friendly), PDF (needs `fpdf2`), Excel (`.xlsx`) or tab-delimited (`.csv`)
+- Customisable header: title, coach, group/swimmer, date, pool and notes (coach, group and pool are remembered)
 - Sections, section totals, and grand total included in the export
 
 ## Requirements
@@ -99,7 +100,12 @@ Go to **Database → Manage Exercises** or **Database → Manage Categories** to
 
 ### Exporting
 
-Click **Export Plan**. Choose `.xlsx` for Excel or `.csv` for tab-delimited text.
+Click **Export Plan**, fill in the header details, pick a format (HTML, PDF, Excel, CSV) and choose where to save. PDF needs `pip install fpdf2` (already in `requirements.txt`).
+
+### Templates
+- Tick **Save as template** in the save dialog, or toggle **Template on/off** in the Load dialog.
+- **New from Template** (toolbar or *Templates* menu) lists templates only; loading one starts a new plan, so saving never overwrites the template.
+- *Templates → Add Starter Templates* adds four ready-made plans (Endurance, Sprint, Technique, Recovery); it is safe to run repeatedly.
 
 ## Data storage
 

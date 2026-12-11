@@ -1,9 +1,10 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
-import pandas as pd
 from tkinter.filedialog import asksaveasfilename
 
 from database import Database, RATING_ALL, RATING_UNRATED
+from export import (EXTENSIONS, FORMATS, PDF_AVAILABLE, PlanHeader, default_filename,
+                    today, write_export)
 from plan_logic import (exercise_total, format_exercise, parse_distance, plan_total,
                         section_total, serialize_plan)
 
@@ -74,6 +75,8 @@ class SwimTrainingPlanner:
         ttk.Button(self.toolbar, text="Add New Section", command=self.add_section).pack(side=tk.LEFT, padx=5)
         ttk.Button(self.toolbar, text="Save Training", command=self.save_training).pack(side=tk.LEFT, padx=5)
         ttk.Button(self.toolbar, text="Load Training", command=self.load_training).pack(side=tk.LEFT, padx=5)
+        ttk.Button(self.toolbar, text="New from Template",
+                   command=lambda: self.load_training(templates_only=True)).pack(side=tk.LEFT, padx=5)
         ttk.Button(self.toolbar, text="Export Plan", command=self.export_plan).pack(side=tk.LEFT, padx=5)
 
         self.sections_frame = ttk.Frame(self.main_container, style='TFrame')
@@ -385,45 +388,81 @@ class SwimTrainingPlanner:
         self.total_distance_label.config(text=f"Total Distance: {total_distance}m")
 
     def export_plan(self):
-        data = []
-        total_distance = 0
-
-        for i, section_data in enumerate(self.sections, 1):
-            if not section_data['exercises']:
-                continue
-
-            for exercise in section_data['exercises']:
-                data.append({
-                    'Section': f"Section {i}",
-                    'Amount': exercise['amount'],
-                    'Distance': exercise['distance'],
-                    'Description': exercise['description'],
-                    'Rest Time': exercise['rest_time']
-                })
-
-            sec_total = section_total(section_data['exercises'])
-            data.append({'Section': f"Section {i} Total", 'Amount': '', 'Distance': f"{sec_total}m", 'Description': '', 'Rest Time': ''})
-            data.append({'Section': '', 'Amount': '', 'Distance': '', 'Description': '', 'Rest Time': ''})
-            total_distance += sec_total
-
-        if not data:
+        sections = [sd['exercises'] for sd in self.sections]
+        if not any(sections):
             messagebox.showwarning("Export Error", "No exercises to export")
             return
 
-        data.append({'Section': 'Total Distance', 'Amount': '', 'Distance': f"{total_distance}m", 'Description': '', 'Rest Time': ''})
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Export Plan")
+        dialog.transient(self.root)
+        dialog.grab_set()
 
-        file_path = asksaveasfilename(
-            defaultextension=".xlsx",
-            filetypes=[("Excel files", "*.xlsx"), ("CSV files", "*.csv"), ("All files", "*.*")]
-        )
+        frame = ttk.Frame(dialog, padding=20)
+        frame.pack(fill=tk.BOTH, expand=True)
+        frame.columnconfigure(1, weight=1)
 
-        if file_path:
-            export_df = pd.DataFrame(data)
-            if file_path.endswith('.xlsx'):
-                export_df.to_excel(file_path, index=False)
-            else:
-                export_df.to_csv(file_path, sep='\t', index=False)
-            messagebox.showinfo("Success", "Training plan exported successfully!")
+        entries = {}
+        for row, (key, label, default) in enumerate([
+            ('title', 'Title', self.root.title().split(' - ', 1)[1] if ' - ' in self.root.title() else 'Training Plan'),
+            ('coach', 'Coach', self.db.get_setting('export_coach')),
+            ('group', 'Group / swimmer', self.db.get_setting('export_group')),
+            ('date', 'Date', today()),
+            ('pool', 'Pool', self.db.get_setting('export_pool')),
+        ]):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky='w', pady=4, padx=(0, 10))
+            entry = ttk.Entry(frame, width=40)
+            entry.insert(0, default)
+            entry.grid(row=row, column=1, sticky='ew', pady=4)
+            entries[key] = entry
+
+        ttk.Label(frame, text="Notes").grid(row=5, column=0, sticky='nw', pady=4, padx=(0, 10))
+        notes_text = tk.Text(frame, height=4, width=40)
+        notes_text.grid(row=5, column=1, sticky='ew', pady=4)
+
+        formats = [f for f in FORMATS if f != 'PDF' or PDF_AVAILABLE]
+        saved_format = self.db.get_setting('export_format', 'HTML')
+        format_var = tk.StringVar(value=saved_format if saved_format in formats else formats[0])
+        ttk.Label(frame, text="Format").grid(row=6, column=0, sticky='w', pady=4, padx=(0, 10))
+        ttk.Combobox(frame, textvariable=format_var, values=formats, state='readonly', width=12).grid(
+            row=6, column=1, sticky='w', pady=4)
+
+        def do_export():
+            header = PlanHeader(
+                title=entries['title'].get().strip() or 'Training Plan',
+                coach=entries['coach'].get().strip(),
+                group=entries['group'].get().strip(),
+                date=entries['date'].get().strip(),
+                pool=entries['pool'].get().strip(),
+                notes=notes_text.get('1.0', tk.END).strip(),
+            )
+            fmt = format_var.get()
+            ext = EXTENSIONS[fmt]
+            file_path = asksaveasfilename(
+                parent=dialog,
+                initialfile=default_filename(header, fmt),
+                defaultextension=ext,
+                filetypes=[(f"{fmt} files", f"*{ext}"), ("All files", "*.*")],
+            )
+            if not file_path:
+                return
+            try:
+                write_export(header, sections, fmt, file_path)
+            except Exception as e:
+                messagebox.showerror("Export Error", f"Could not export the plan: {e}", parent=dialog)
+                print(f"Error exporting plan: {e}")
+                return
+            self.db.set_setting('export_coach', header.coach)
+            self.db.set_setting('export_group', header.group)
+            self.db.set_setting('export_pool', header.pool)
+            self.db.set_setting('export_format', fmt)
+            messagebox.showinfo("Success", "Training plan exported successfully!", parent=dialog)
+            dialog.destroy()
+
+        button_frame = ttk.Frame(frame)
+        button_frame.grid(row=7, column=0, columnspan=2, sticky='w', pady=(15, 0))
+        ttk.Button(button_frame, text="Export", command=do_export, padding=10).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy, padding=10).pack(side=tk.LEFT, padx=5)
 
     def create_menu(self):
         menubar = tk.Menu(self.root)
@@ -432,6 +471,20 @@ class SwimTrainingPlanner:
         menubar.add_cascade(label="Database", menu=db_menu)
         db_menu.add_command(label="Manage Exercises", command=self.show_exercise_manager)
         db_menu.add_command(label="Manage Categories", command=self.show_category_manager)
+
+        template_menu = tk.Menu(menubar, tearoff=0)
+        menubar.add_cascade(label="Templates", menu=template_menu)
+        template_menu.add_command(label="New from Template...",
+                                  command=lambda: self.load_training(templates_only=True))
+        template_menu.add_command(label="Add Starter Templates", command=self.add_starter_templates)
+
+    def add_starter_templates(self):
+        added = self.db.add_starter_templates()
+        if added:
+            messagebox.showinfo("Templates", f"Added {added} starter template(s). "
+                                             "Use New from Template to start a plan from one.")
+        else:
+            messagebox.showinfo("Templates", "The starter templates are already in your database.")
 
     def show_exercise_manager(self):
         manager_window = tk.Toplevel(self.root)
@@ -641,7 +694,11 @@ class SwimTrainingPlanner:
         tags_entry.pack(fill=tk.X, pady=(5, 0))
 
         favorite_var = tk.BooleanVar()
-        tk.Checkbutton(left_panel, text="Add to Favorites", variable=favorite_var).pack(anchor='w', pady=(0, 20))
+        tk.Checkbutton(left_panel, text="Add to Favorites", variable=favorite_var).pack(anchor='w', pady=(0, 5))
+
+        template_var = tk.BooleanVar()
+        tk.Checkbutton(left_panel, text="Save as template (start new plans from it)",
+                       variable=template_var).pack(anchor='w', pady=(0, 20))
 
         right_panel = ttk.Frame(main_container, style='TFrame')
         right_panel.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
@@ -709,11 +766,13 @@ class SwimTrainingPlanner:
             category = category_var.get()
             tags = [tag.strip() for tag in tags_entry.get().split(',') if tag.strip()]
             favorite = favorite_var.get()
+            is_template = template_var.get()
 
             try:
                 training_data, total_distance = serialize_plan(sec['exercises'] for sec in self.sections)
                 self.db.save_training(name, description, training_data, total_distance,
-                                      favorite=favorite, category=category or None, tags=tags)
+                                      favorite=favorite, category=category or None, tags=tags,
+                                      is_template=is_template)
 
                 messagebox.showinfo("Success", "Training plan saved successfully!")
                 dialog.destroy()
@@ -729,9 +788,9 @@ class SwimTrainingPlanner:
 
         update_preview()
 
-    def load_training(self):
+    def load_training(self, templates_only=False):
         dialog = tk.Toplevel(self.root)
-        dialog.title("Load Training")
+        dialog.title("New from Template" if templates_only else "Load Training")
         dialog.geometry("1000x600")
         dialog.configure(bg='white')
 
@@ -758,6 +817,7 @@ class SwimTrainingPlanner:
                 trainings = self.db.list_trainings(
                     search=search_text,
                     favorites_only=favorites_var.get(),
+                    templates=True if templates_var.get() else None,
                     rating=rating,
                     sort=sort_var.get(),
                 )
@@ -768,7 +828,8 @@ class SwimTrainingPlanner:
                         t['name'],
                         f"{distance/1000:.1f}km" if distance else "N/A",
                         f"{t['rating']}★" if t['rating'] else "Unrated",
-                        "★" if t['favorite'] else ""
+                        "★" if t['favorite'] else "",
+                        "T" if t['is_template'] else ""
                     ), tags=(str(t['id']),))
 
             except Exception as e:
@@ -835,6 +896,19 @@ class SwimTrainingPlanner:
             except Exception as e:
                 print(f"Error toggling favorite: {e}")
 
+        def toggle_template():
+            selection = training_list.selection()
+            if not selection:
+                return
+            try:
+                training_id = int(training_list.item(selection[0])['tags'][0])
+                details = self.db.get_training_details(training_id)
+                if details:
+                    self.db.set_template(training_id, not details['is_template'])
+                refresh_training_list()
+            except Exception as e:
+                print(f"Error toggling template: {e}")
+
         def add_comment():
             selection = training_list.selection()
             if not selection:
@@ -867,6 +941,9 @@ class SwimTrainingPlanner:
         favorites_var = tk.BooleanVar()
         ttk.Checkbutton(filter_frame, text="Favorites", variable=favorites_var, command=refresh_training_list).grid(row=0, column=1, padx=(0, 8), pady=4)
 
+        templates_var = tk.BooleanVar(value=templates_only)
+        ttk.Checkbutton(filter_frame, text="Templates", variable=templates_var, command=refresh_training_list).grid(row=1, column=1, padx=(0, 8), pady=4)
+
         rating_var = tk.StringVar(value="All")
         rating_dropdown = ttk.Combobox(filter_frame, textvariable=rating_var,
                                        values=["All", "5★", "4★", "3★", "2★", "1★", "Unrated"],
@@ -883,17 +960,19 @@ class SwimTrainingPlanner:
 
         training_list = ttk.Treeview(
             left_panel,
-            columns=("name", "distance", "rating", "fav"),
+            columns=("name", "distance", "rating", "fav", "tpl"),
             show="headings"
         )
         training_list.heading("name", text="Name")
         training_list.heading("distance", text="Distance")
         training_list.heading("rating", text="Rating")
         training_list.heading("fav", text="Fav")
+        training_list.heading("tpl", text="Tpl")
         training_list.column("name", width=200)
         training_list.column("distance", width=90)
         training_list.column("rating", width=80)
         training_list.column("fav", width=40)
+        training_list.column("tpl", width=40)
         training_list.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
 
         load_btn = ttk.Button(left_panel, text="Load Selected", command=lambda: on_load_selected())
@@ -936,6 +1015,7 @@ class SwimTrainingPlanner:
             rating_buttons.append(btn)
 
         ttk.Button(rating_input_frame, text="☆ Favorite", command=toggle_favorite).pack(side=tk.LEFT, padx=(10, 0))
+        ttk.Button(rating_input_frame, text="Template on/off", command=toggle_template).pack(side=tk.LEFT, padx=(10, 0))
 
         comments_frame = ttk.Frame(right_panel, style='TFrame')
         comments_frame.pack(fill=tk.BOTH, expand=True)
@@ -1005,11 +1085,19 @@ class SwimTrainingPlanner:
                         existing_exercise=exercise
                     )
 
+            if not self.sections:
+                self.add_section()
+
+            details = self.db.get_training_details(training_id)
+            from_template = bool(details and details['is_template'])
+
             self.db.mark_training_used(training_id)
 
-            self.current_training_id = training_id
+            # A template is a starting point: saving afterwards creates a new plan
+            self.current_training_id = None if from_template else training_id
             self.update_totals()
-            self.root.title(f"Swim Training Planner v{self.VERSION} - {name}")
+            suffix = " (from template)" if from_template else ""
+            self.root.title(f"Swim Training Planner v{self.VERSION} - {name}{suffix}")
             dialog.destroy()
 
         except Exception as e:

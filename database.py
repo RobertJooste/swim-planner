@@ -20,6 +20,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Optional, Sequence
 
+from plan_logic import serialize_plan
+from starter_templates import STARTER_TEMPLATES, as_exercises
+
 ENV_VAR = 'SWIM_PLANNER_DB'
 
 DEFAULT_EXERCISE_CATEGORIES = [
@@ -99,6 +102,7 @@ class Database:
                 ('rating', 'INTEGER'),
                 ('usage_count', 'INTEGER DEFAULT 0'),
                 ('category_id', 'INTEGER'),
+                ('is_template', 'INTEGER DEFAULT 0'),
             ):
                 if col not in existing:
                     cur.execute(f"ALTER TABLE saved_trainings ADD COLUMN {col} {definition}")
@@ -139,7 +143,14 @@ class Database:
                 favorite BOOLEAN DEFAULT 0,
                 rating INTEGER,
                 usage_count INTEGER DEFAULT 0,
-                category_id INTEGER
+                category_id INTEGER,
+                is_template INTEGER DEFAULT 0
+            )
+        ''')
+        cur.execute('''
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
             )
         ''')
         cur.execute('''
@@ -306,7 +317,7 @@ class Database:
 
     def save_training(self, name: str, description: str, sections: Sequence[dict], total_distance: int,
                       favorite: bool = False, category: Optional[str] = None,
-                      tags: Sequence[str] = ()) -> int:
+                      tags: Sequence[str] = (), is_template: bool = False) -> int:
         """Store a plan (sections = plan_logic.serialize_plan output) and return its id."""
         with self.connect() as conn:
             category_id = None
@@ -314,9 +325,11 @@ class Database:
                 row = conn.execute('SELECT id FROM training_categories WHERE name = ?', (category,)).fetchone()
                 category_id = row[0] if row else None
             cur = conn.execute(
-                'INSERT INTO saved_trainings (name, description, total_distance, training_data, favorite, category_id) '
-                'VALUES (?, ?, ?, ?, ?, ?)',
-                (name, description, total_distance, json.dumps(list(sections)), int(bool(favorite)), category_id))
+                'INSERT INTO saved_trainings '
+                '(name, description, total_distance, training_data, favorite, category_id, is_template) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (name, description, total_distance, json.dumps(list(sections)), int(bool(favorite)),
+                 category_id, int(bool(is_template))))
             training_id = cur.lastrowid
             for tag in dict.fromkeys(t.strip() for t in tags if t.strip()):
                 conn.execute('INSERT OR IGNORE INTO training_tags (name) VALUES (?)', (tag,))
@@ -326,9 +339,13 @@ class Database:
         return training_id
 
     def list_trainings(self, search: str = '', favorites_only: bool = False,
-                       rating: Optional[int] = RATING_ALL, sort: str = 'Name') -> list[dict]:
-        """Saved plans for the Load dialog. rating: None = all, 0 = unrated, 1-5 = exact."""
-        sql = ('SELECT t.id, t.name, t.total_distance, t.rating, t.favorite '
+                       rating: Optional[int] = RATING_ALL, sort: str = 'Name',
+                       templates: Optional[bool] = None) -> list[dict]:
+        """Saved plans for the Load dialog. rating: None = all, 0 = unrated, 1-5 = exact.
+
+        templates: None = plans and templates, True = templates only, False = plain plans only.
+        """
+        sql = ('SELECT t.id, t.name, t.total_distance, t.rating, t.favorite, COALESCE(t.is_template, 0) '
                'FROM saved_trainings t WHERE 1=1')
         params: list = []
         if search:
@@ -336,6 +353,10 @@ class Database:
             params.append(f'%{search.lower()}%')
         if favorites_only:
             sql += ' AND t.favorite = 1'
+        if templates is True:
+            sql += ' AND COALESCE(t.is_template, 0) = 1'
+        elif templates is False:
+            sql += ' AND COALESCE(t.is_template, 0) = 0'
         if rating == RATING_UNRATED:
             sql += ' AND t.rating IS NULL'
         elif rating is not None:
@@ -344,14 +365,14 @@ class Database:
         sql += ' ORDER BY ' + SORT_ORDERS.get(sort, SORT_ORDERS['Name'])
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-        return [{'id': r[0], 'name': r[1], 'total_distance': r[2], 'rating': r[3], 'favorite': bool(r[4])}
-                for r in rows]
+        return [{'id': r[0], 'name': r[1], 'total_distance': r[2], 'rating': r[3], 'favorite': bool(r[4]),
+                 'is_template': bool(r[5])} for r in rows]
 
     def get_training_details(self, training_id: int) -> Optional[dict]:
         """Name, description, distance, rating, usage and comments (newest first) for one plan."""
         with self.connect() as conn:
             row = conn.execute(
-                'SELECT name, description, total_distance, rating, usage_count, favorite '
+                'SELECT name, description, total_distance, rating, usage_count, favorite, COALESCE(is_template, 0) '
                 'FROM saved_trainings WHERE id = ?', (training_id,)).fetchone()
             if not row:
                 return None
@@ -360,7 +381,7 @@ class Database:
                 'ORDER BY created_at DESC, id DESC', (training_id,)).fetchall()
         return {'id': training_id, 'name': row[0], 'description': row[1], 'total_distance': row[2],
                 'rating': row[3], 'usage_count': row[4] or 0, 'favorite': bool(row[5]),
-                'comments': comments}
+                'is_template': bool(row[6]), 'comments': comments}
 
     def get_training(self, training_id: int) -> Optional[tuple[str, list[dict]]]:
         """(name, sections) as saved, or None."""
@@ -393,6 +414,37 @@ class Database:
         with self.connect() as conn:
             conn.execute('INSERT INTO training_comments (training_id, comment) VALUES (?, ?)',
                          (training_id, comment))
+
+    def set_template(self, training_id: int, flag: bool) -> None:
+        with self.connect() as conn:
+            conn.execute('UPDATE saved_trainings SET is_template = ? WHERE id = ?', (int(bool(flag)), training_id))
+
+    def add_starter_templates(self) -> int:
+        """Add the built-in starter templates that do not exist yet; returns how many were added."""
+        added = 0
+        for name, category, sections in STARTER_TEMPLATES:
+            with self.connect() as conn:
+                exists = conn.execute(
+                    'SELECT 1 FROM saved_trainings WHERE name = ? AND COALESCE(is_template, 0) = 1', (name,)
+                ).fetchone()
+            if exists:
+                continue
+            data, total = serialize_plan(as_exercises(s) for s in sections)
+            self.save_training(name, 'Starter template', data, total, category=category, is_template=True)
+            added += 1
+        return added
+
+    # ------------------------------------------------------------------ settings
+
+    def get_setting(self, key: str, default: str = '') -> str:
+        with self.connect() as conn:
+            row = conn.execute('SELECT value FROM settings WHERE key = ?', (key,)).fetchone()
+        return row[0] if row and row[0] is not None else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self.connect() as conn:
+            conn.execute('INSERT INTO settings (key, value) VALUES (?, ?) '
+                         'ON CONFLICT(key) DO UPDATE SET value = excluded.value', (key, value))
 
     def get_tags(self, training_id: int) -> list[str]:
         with self.connect() as conn:

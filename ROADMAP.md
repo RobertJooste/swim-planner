@@ -13,7 +13,7 @@
 - [x] Sort plans by name, date, distance, rating
 - [x] Star rating (1–5) for plans
 - [x] Usage count tracking
-- [ ] Template system for common workout patterns
+- [x] Template system for common workout patterns
 - [ ] Rating-based recommendations
 
 ### 1.2 Exercise Management
@@ -46,8 +46,8 @@
 
 ## Phase 4: Export & Sharing
 - [x] Export to Excel (.xlsx) and CSV
-- [ ] Export to PDF / HTML
-- [ ] Customisable export header (coach name, date, group, etc.)
+- [x] Export to PDF / HTML
+- [x] Customisable export header (coach name, date, group, etc.)
 - [ ] Print preview
 - [ ] Share plans between coaches
 
