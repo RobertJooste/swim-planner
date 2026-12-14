@@ -1,5 +1,7 @@
 # Swim Training Planner
 
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/robertjooste)
+
 A Python desktop application for swim coaches and trainers to build, save, and export structured training plans.
 
 ## Features
